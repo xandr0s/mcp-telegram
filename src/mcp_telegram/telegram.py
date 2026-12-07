@@ -361,6 +361,61 @@ class Telegram:
             functions.messages.DeleteScheduledMessagesRequest(peer=peer, id=message_ids)
         )
 
+    async def edit_scheduled_message(
+        self,
+        entity: str | int,
+        message_id: int,
+        message: str | None = None,
+        schedule: datetime | None = None,
+    ) -> Message | None:
+        """Change the text, the send time, or both of a scheduled message.
+
+        Args:
+            entity (`str | int`): The chat.
+            message_id (`int`): ID from `get_scheduled_messages`.
+            message (`str`, optional): New text; without it the text is kept.
+            schedule (`datetime`, optional): New send time; without it the
+                time is kept.
+
+        Returns:
+            `Message | None`: The message as now scheduled, or None if it is no
+                longer in the scheduled list.
+
+        Raises:
+            `ValueError`: Nothing to change, or no such scheduled message.
+        """
+        if message is None and schedule is None:
+            raise ValueError("Nothing to change: pass message, schedule or both")
+        current = await self._scheduled_message(entity, message_id)
+        if current is None:
+            raise ValueError(f"No scheduled message {message_id} in {entity}")
+        # Telegram addresses a scheduled message by its ID together with
+        # schedule_date, so it is always sent: the current time keeps it.
+        when = schedule or current.date
+        if message is None:
+            # Only the time: leave text and formatting out of the request.
+            peer = await self.client.get_input_entity(entity)
+            await self.client(
+                functions.messages.EditMessageRequest(
+                    peer=peer, id=message_id, schedule_date=when
+                )
+            )
+        else:
+            await self.client.edit_message(entity, message_id, message, schedule=when)
+        return await self._scheduled_message(entity, message_id)
+
+    async def _scheduled_message(
+        self, entity: str | int, message_id: int
+    ) -> Message | None:
+        return next(
+            (
+                m
+                for m in await self.get_scheduled_messages(entity)
+                if m.message_id == message_id
+            ),
+            None,
+        )
+
     async def get_draft(self, entity: str | int) -> str:
         """Get the draft message from a specific entity.
 

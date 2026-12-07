@@ -252,7 +252,7 @@ async def get_scheduled_messages(entity: str) -> list[Message]:
 async def delete_scheduled_messages(entity: str, message_ids: list[int]) -> str:
     """Cancel scheduled messages in a chat before Telegram sends them.
 
-    To change a scheduled message, cancel it and schedule a new one.
+    To change one instead, use `edit_scheduled_message`.
 
     Args:
         entity (`str`): The chat: ID, username, phone number, or "me".
@@ -263,6 +263,41 @@ async def delete_scheduled_messages(entity: str, message_ids: list[int]) -> str:
     """
     await tg.delete_scheduled_messages(parse_entity(entity), message_ids)
     return f"Scheduled messages {message_ids} cancelled in {entity}"
+
+
+@mcp.tool()
+async def edit_scheduled_message(
+    entity: str,
+    message_id: int,
+    message: str | None = None,
+    schedule: str | None = None,
+) -> str:
+    """Change the text, the send time, or both of a scheduled message.
+
+    Args:
+        entity (`str`): The chat: ID, username, phone number, or "me".
+        message_id (`int`): ID from `get_scheduled_messages`.
+        message (`str`, optional): New text, Markdown as in `send_message`.
+            Without it the text is kept.
+        schedule (`str`, optional): New send time, RFC 3339 with an offset, as
+            in `send_message`. Without it the time is kept.
+
+    Returns:
+        `str`: The message ID and the send time Telegram now holds.
+    """
+    _schedule = parse_schedule(schedule) if schedule is not None else None
+    edited = await tg.edit_scheduled_message(
+        parse_entity(entity), message_id, message=message, schedule=_schedule
+    )
+    if edited is None or edited.date is None:
+        return (
+            f"Scheduled message {message_id} in {entity} edited, but it is no "
+            "longer in the scheduled list: check get_scheduled_messages"
+        )
+    return (
+        f"Scheduled message in {entity} edited: id {edited.message_id}, "
+        f"sends at {edited.date.isoformat()}"
+    )
 
 
 @mcp.tool()

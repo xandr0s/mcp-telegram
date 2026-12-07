@@ -125,3 +125,77 @@ class TestScheduledTools(IsolatedAsyncioTestCase):
                     {"entity": "me", "message": "hi", "schedule": "2030-01-01T10:00"},
                 )
         send.assert_not_awaited()
+
+
+def _scheduled_chat(*messages: patched.Message) -> Telegram:
+    """A client whose chat has exactly these scheduled messages."""
+
+    async def scheduled(*_args, **_kwargs):
+        for message in messages:
+            yield message
+
+    tg = _telegram()
+    tg._client.iter_messages = MagicMock(side_effect=scheduled)
+    tg._client.get_input_entity.return_value = types.InputPeerSelf()
+    return tg
+
+
+class TestEditScheduledClient(IsolatedAsyncioTestCase):
+    async def test_new_text_keeps_send_time(self):
+        tg = _scheduled_chat(_message(5, AT))
+        await tg.edit_scheduled_message("me", 5, message="new text")
+        tg._client.edit_message.assert_awaited_once_with(
+            "me", 5, "new text", schedule=AT
+        )
+
+    async def test_new_time_keeps_text(self):
+        later = AT + timedelta(days=1)
+        tg = _scheduled_chat(_message(5, AT))
+        await tg.edit_scheduled_message("me", 5, schedule=later)
+        tg._client.edit_message.assert_not_awaited()
+        request = tg._client.await_args.args[0]
+        self.assertIsInstance(request, functions.messages.EditMessageRequest)
+        self.assertEqual((request.id, request.schedule_date), (5, later))
+        self.assertIsNone(request.message)
+        self.assertIsNone(request.entities)
+
+    async def test_unknown_id_changes_nothing(self):
+        tg = _scheduled_chat(_message(5, AT))
+        with self.assertRaisesRegex(ValueError, "No scheduled message 9"):
+            await tg.edit_scheduled_message("me", 9, message="new text")
+        tg._client.edit_message.assert_not_awaited()
+        tg._client.assert_not_awaited()
+
+    async def test_nothing_to_change_is_rejected(self):
+        tg = _scheduled_chat(_message(5, AT))
+        with self.assertRaisesRegex(ValueError, "Nothing to change"):
+            await tg.edit_scheduled_message("me", 5)
+        tg._client.iter_messages.assert_not_called()
+
+
+class TestEditScheduledTool(IsolatedAsyncioTestCase):
+    async def test_reports_id_and_time(self):
+        edited = Message(message_id=5, outgoing=True, date=AT)
+        with patch.object(
+            server.tg, "edit_scheduled_message", new_callable=AsyncMock
+        ) as edit:
+            edit.return_value = edited
+            result = await server.mcp.call_tool(
+                "edit_scheduled_message",
+                {"entity": "me", "message_id": 5, "message": "new text"},
+            )
+        edit.assert_awaited_once_with("me", 5, message="new text", schedule=None)
+        content = result[0] if isinstance(result, tuple) else result
+        self.assertIn("id 5", content[0].text)
+        self.assertIn(AT.isoformat(), content[0].text)
+
+    async def test_bad_schedule_edits_nothing(self):
+        with patch.object(
+            server.tg, "edit_scheduled_message", new_callable=AsyncMock
+        ) as edit:
+            with self.assertRaisesRegex(ToolError, "in the future"):
+                await server.mcp.call_tool(
+                    "edit_scheduled_message",
+                    {"entity": "me", "message_id": 5, "schedule": "2020-01-01T00:00Z"},
+                )
+        edit.assert_not_awaited()

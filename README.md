@@ -153,8 +153,9 @@ reminder.
 
 - `get_scheduled_messages(entity)`: messages still waiting in a chat, soonest
   first; `date` is the send time.
-- `delete_scheduled_messages(entity, message_ids)`: cancel them. To change a
-  scheduled message, cancel it and schedule a new one.
+- `edit_scheduled_message(entity, message_id, message=None, schedule=None)`:
+  change the text, the send time, or both; whatever is not passed is kept.
+- `delete_scheduled_messages(entity, message_ids)`: cancel them.
 
 ### Group member tags
 
