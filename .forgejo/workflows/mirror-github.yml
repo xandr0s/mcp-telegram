@@ -1,0 +1,41 @@
+name: mirror-github
+
+# Копия main на GitHub (xandr0s/mcp-telegram), см. FORK.md.
+# Только перемотка вперёд: разошлись ветки — задание падает, на GitHub ничего
+# не затирается. Ключ — deploy key с записью только в этот репозиторий,
+# закрытая часть в секрете GH_DEPLOY_KEY.
+
+on:
+  push:
+    branches:
+      - main
+  # Ручной перезапуск: Forgejo не умеет повторять запуск через API.
+  workflow_dispatch:
+
+jobs:
+  mirror:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push main to GitHub
+        env:
+          GH_DEPLOY_KEY: ${{ secrets.GH_DEPLOY_KEY }}
+        run: |
+          set -eu
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$GH_DEPLOY_KEY" > ~/.ssh/gh_mirror
+          # Ключ хоста из https://api.github.com/meta
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/gh_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+
+          remote=git@github.com:xandr0s/mcp-telegram.git
+          git fetch --quiet "$remote" main:refs/remotes/github/main
+          if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/github/main; then
+            echo "GitHub main already contains $GITHUB_SHA"
+            exit 0
+          fi
+          git push "$remote" "$GITHUB_SHA:refs/heads/main"
