@@ -119,6 +119,11 @@ The configuration file should contain:
 > - macOS: `~/Library/Application Support/Claude/` or `~/.cursor/`
 > - Windows: `%APPDATA%\Claude\` or `%APPDATA%\Cursor\`
 
+> [!Note]
+> To reach Telegram through a SOCKS5 proxy, add `TELEGRAM_PROXY_HOST` and optionally
+> `TELEGRAM_PROXY_PORT` (default `1080`) to `env`. Without `TELEGRAM_PROXY_HOST` the
+> client connects directly.
+
 > [!IMPORTANT]
 > If your client cannot execute `mcp-telegram` despite it being accessible in the terminal, try using the full path to the executable. You can find this by running `which mcp-telegram` (macOS/Linux) or `where mcp-telegram` (Windows) in your terminal. Replace the `command` value in the configuration with the full path.
 

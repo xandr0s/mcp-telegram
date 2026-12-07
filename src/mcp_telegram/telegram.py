@@ -34,6 +34,9 @@ class Settings(BaseSettings):
 
     api_id: str
     api_hash: SecretStr
+    telegram_proxy_host: str | None = None
+    """SOCKS5 proxy host; without it the client connects directly."""
+    telegram_proxy_port: int = 1080
 
 
 class Telegram:
@@ -89,10 +92,19 @@ class Telegram:
         else:
             settings = Settings(api_id=api_id, api_hash=SecretStr(api_hash))
 
+        connection: dict[str, Any] = {}
+        if settings.telegram_proxy_host:
+            connection["proxy"] = {
+                "proxy_type": "socks5",
+                "addr": settings.telegram_proxy_host,
+                "port": settings.telegram_proxy_port,
+            }
+
         self._client = TelegramClient(
             session=self._session_file,
             api_id=int(settings.api_id),
             api_hash=settings.api_hash.get_secret_value(),
+            **connection,
         )
 
         return self._client
