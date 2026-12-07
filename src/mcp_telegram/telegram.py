@@ -380,7 +380,7 @@ class Telegram:
 
         _entity = await self.client.get_entity(entity)
         assert isinstance(_entity, hints.Entity)
-        dialog = Dialog.from_entity(_entity)
+        dialog = Dialog.from_entity(_entity, await self._can_send_message(_entity))
 
         if unread:
             if not dialog or dialog.unread_messages_count == 0:
