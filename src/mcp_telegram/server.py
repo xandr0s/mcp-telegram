@@ -17,7 +17,7 @@ from mcp_telegram.types import (
     Message,
     Messages,
 )
-from mcp_telegram.utils import parse_entity
+from mcp_telegram.utils import parse_entity, parse_schedule
 
 _client_lock = asyncio.Lock()
 _active_sessions = 0
@@ -118,6 +118,7 @@ async def send_message(
     message: str = "",
     file_path: list[str] | None = None,
     reply_to: int | None = None,
+    schedule: str | None = None,
 ) -> str:
     """Send a message to a Telegram user, group, or channel.
 
@@ -141,21 +142,40 @@ async def send_message(
 
         reply_to (`int`, optional): The message ID to reply to.
 
+        schedule (`str`, optional): When Telegram should send the message, as
+            RFC 3339 with an offset: '2026-12-08T19:17:00Z' or
+            '2026-12-08T22:17:00+03:00'. Must be in the future and at most 365
+            days ahead. Until then the message sits in the chat's scheduled
+            list (`get_scheduled_messages`, `delete_scheduled_messages`). Sent
+            to "me", it works as a reminder. Without it, sends now.
+
     Returns:
         `str`:
-            A success message if sent, or an error message if failed.
+            A success message if sent; for a scheduled message, its ID and the
+            send time Telegram accepted.
     """
 
     _entity = parse_entity(entity)
+    _schedule = parse_schedule(schedule) if schedule is not None else None
 
-    await tg.send_message(
+    sent = await tg.send_message(
         _entity,
         message,
         file_path=file_path,
         reply_to=reply_to,
+        schedule=_schedule,
     )
 
-    return f"Message sent to {entity}"
+    if _schedule is None:
+        return f"Message sent to {entity}"
+    if not sent:
+        return (
+            f"Message scheduled in {entity}, but Telegram returned no ID: "
+            "check get_scheduled_messages"
+        )
+    ids = ", ".join(str(m.message_id) for m in sent)
+    when = sent[0].date.isoformat() if sent[0].date else _schedule.isoformat()
+    return f"Message scheduled in {entity}: id {ids}, sends at {when}"
 
 
 @mcp.tool()
@@ -213,6 +233,36 @@ async def delete_message(entity: str, message_ids: list[int]) -> str:
     await tg.delete_message(_entity, message_ids)
 
     return f"Messages deleted from {entity}"
+
+
+@mcp.tool()
+async def get_scheduled_messages(entity: str) -> list[Message]:
+    """List the messages scheduled in a chat and not yet sent, soonest first.
+
+    Args:
+        entity (`str`): The chat: ID, username, phone number, or "me".
+
+    Returns:
+        `list[Message]`: Scheduled messages; `date` is when Telegram sends each.
+    """
+    return await tg.get_scheduled_messages(parse_entity(entity))
+
+
+@mcp.tool()
+async def delete_scheduled_messages(entity: str, message_ids: list[int]) -> str:
+    """Cancel scheduled messages in a chat before Telegram sends them.
+
+    To change a scheduled message, cancel it and schedule a new one.
+
+    Args:
+        entity (`str`): The chat: ID, username, phone number, or "me".
+        message_ids (`list[int]`): IDs from `get_scheduled_messages`.
+
+    Returns:
+        `str`: A success message if cancelled.
+    """
+    await tg.delete_scheduled_messages(parse_entity(entity), message_ids)
+    return f"Scheduled messages {message_ids} cancelled in {entity}"
 
 
 @mcp.tool()

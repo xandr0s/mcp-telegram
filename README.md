@@ -142,6 +142,20 @@ Here's a comprehensive list of tools you can use to interact with Telegram throu
 | `delete_message` | 🗑️ Remove one or multiple messages                            |
 | `get_messages`   | 📜 Retrieve message history with advanced filtering options   |
 
+### Scheduled messages
+
+`send_message(..., schedule="2026-12-08T19:17:00Z")` hands the message to
+Telegram to send later instead of now. `schedule` is RFC 3339 with an offset
+(`Z` or `+03:00`), strictly in the future and at most 365 days ahead; anything
+else is rejected before contacting Telegram. The reply carries the message ID and
+the send time Telegram accepted. Scheduled to `me` (Saved Messages), it works as a
+reminder.
+
+- `get_scheduled_messages(entity)`: messages still waiting in a chat, soonest
+  first; `date` is the send time.
+- `delete_scheduled_messages(entity, message_ids)`: cancel them. To change a
+  scheduled message, cancel it and schedule a new one.
+
 ### Group member tags
 
 `set_member_tag(entity, member, tag, dry_run=True)` sets a group member's tag

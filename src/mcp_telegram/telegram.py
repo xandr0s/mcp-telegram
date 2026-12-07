@@ -263,7 +263,8 @@ class Telegram:
         message: str = "",
         file_path: list[str] | None = None,
         reply_to: int | None = None,
-    ) -> None:
+        schedule: datetime | None = None,
+    ) -> list[Message]:
         """Send a message to a Telegram user, group, or channel.
 
         Args:
@@ -272,6 +273,13 @@ class Telegram:
             file_path (`list[str]`, optional): The list of paths to the files
                 to be sent.
             reply_to (`int`, optional): The message ID to reply to.
+            schedule (`datetime`, optional): Send time; the message waits in the
+                chat's scheduled list until then. Without it, sends now.
+
+        Returns:
+            `list[Message]`: The sent or scheduled messages (several for an
+                album); a scheduled message's `date` is its send time. Empty if
+                Telegram did not echo the message back.
 
         Raises:
             `FileNotFoundError`: If a file does not exist or is not a file.
@@ -286,12 +294,19 @@ class Telegram:
                         f"File {path} does not exist or is not a file."
                     )
 
-        await self.client.send_message(
+        sent = await self.client.send_message(
             entity,
             message,
             file=file_path,  # type: ignore
             reply_to=reply_to,  # type: ignore
+            schedule=schedule,  # type: ignore
         )
+        sent_list = sent if isinstance(sent, list) else [sent]  # type: ignore
+        return [
+            Message.from_message(m)  # type: ignore
+            for m in sent_list  # type: ignore
+            if m is not None
+        ]
 
     async def edit_message(
         self, entity: str | int, message_id: int, message: str
@@ -313,6 +328,38 @@ class Telegram:
             message_ids (`list[int]`): The IDs of the messages to delete.
         """
         await self.client.delete_messages(entity, message_ids)
+
+    async def get_scheduled_messages(self, entity: str | int) -> list[Message]:
+        """List the messages scheduled in a chat, soonest first.
+
+        Args:
+            entity (`str | int`): The chat.
+
+        Returns:
+            `list[Message]`: Scheduled messages; `date` is the send time.
+        """
+        unsent = datetime.min.replace(tzinfo=timezone.utc)
+        results: list[Message] = []
+        async for message in self.client.iter_messages(  # type: ignore
+            entity, scheduled=True
+        ):
+            if isinstance(message, patched.Message):
+                results.append(Message.from_message(message))
+        return sorted(results, key=lambda m: m.date or unsent)
+
+    async def delete_scheduled_messages(
+        self, entity: str | int, message_ids: list[int]
+    ) -> None:
+        """Cancel scheduled messages before Telegram sends them.
+
+        Args:
+            entity (`str | int`): The chat.
+            message_ids (`list[int]`): IDs from `get_scheduled_messages`.
+        """
+        peer = await self.client.get_input_entity(entity)
+        await self.client(
+            functions.messages.DeleteScheduledMessagesRequest(peer=peer, id=message_ids)
+        )
 
     async def get_draft(self, entity: str | int) -> str:
         """Get the draft message from a specific entity.

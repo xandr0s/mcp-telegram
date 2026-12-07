@@ -4,6 +4,7 @@ import re
 import typing
 import uuid
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from telethon.tl import patched  # type: ignore
@@ -24,6 +25,55 @@ def parse_entity(entity: str) -> int | str:
         `int | str`: The parsed integer ID or the original string identifier.
     """
     return int(entity) if entity.lstrip("-").isdigit() else entity
+
+
+SCHEDULE_MAX_AHEAD = timedelta(days=365)
+"""How far ahead Telegram accepts a scheduled message."""
+
+
+def parse_schedule(value: str, now: datetime | None = None) -> datetime:
+    """Parse the send time of a scheduled message.
+
+    Args:
+        value (`str`): RFC 3339 time with an offset, e.g. `2026-12-08T19:17:00Z`
+            or `2026-12-08T22:17:00+03:00`.
+        now (`datetime`, optional): Reference time; defaults to the current UTC.
+
+    Returns:
+        `datetime`: The send time in UTC.
+
+    Raises:
+        `ValueError`: Not RFC 3339, no offset, not in the future, or more than
+            365 days ahead.
+    """
+    text = value.strip()
+    if text[-1:] in ("Z", "z"):
+        # datetime.fromisoformat accepts the UTC designator only since 3.11.
+        text = text[:-1] + "+00:00"
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(
+            f"schedule {value!r} is not an RFC 3339 time, "
+            "expected e.g. 2026-12-08T19:17:00Z"
+        ) from None
+    if when.tzinfo is None:
+        raise ValueError(
+            f"schedule {value!r} has no time zone: add Z or an offset like +03:00"
+        )
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if when <= now:
+        raise ValueError(
+            f"schedule {value!r} must be in the future, "
+            f"now is {now.isoformat(timespec='seconds')}"
+        )
+    if when - now > SCHEDULE_MAX_AHEAD:
+        raise ValueError(
+            f"schedule {value!r} is too far ahead: "
+            "Telegram accepts at most 365 days from now"
+        )
+    return when.astimezone(timezone.utc)
 
 
 def get_unique_filename(message: patched.Message) -> str:
