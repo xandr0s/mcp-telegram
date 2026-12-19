@@ -157,6 +157,21 @@ reminder.
   change the text, the send time, or both; whatever is not passed is kept.
 - `delete_scheduled_messages(entity, message_ids)`: cancel them.
 
+### Private forums
+
+- `create_forum(title)` creates a private supergroup with topics enabled.
+- `list_forum_topics(chat_id)` returns topic IDs and titles. Pass `next` offsets
+  with the same marked chat ID until `next` is null.
+- `create_forum_topic(chat_id, title)` returns the new topic ID.
+- `invite_forum_bot(chat_id, bot)` previews a username; apply with the numeric
+  bot ID as a string. No administrator rights are granted.
+- `set_topic_notifications(chat_id, topic_id, mode)` changes only the connected
+  account: `default` (unmute with standard sound), `silent` (unmute without
+  sound), or `mute`.
+
+Writes default to preview. After approval, repeat with `dry_run=false`.
+Creation is not idempotent: check dialogs or topics before retrying.
+
 ### Group member tags
 
 `set_member_tag(entity, member, tag, dry_run=True)` sets a group member's tag

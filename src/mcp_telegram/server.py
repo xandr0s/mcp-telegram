@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 
@@ -58,6 +58,64 @@ mcp = FastMCP(
     "mcp-telegram",
     lifespan=app_lifespan,
 )
+
+
+@mcp.tool()
+async def create_forum(title: str, dry_run: bool = True) -> dict[str, Any]:
+    """Create a private Telegram supergroup with topics. Preview by default.
+
+    Obtain explicit approval before applying. Not idempotent: check search_dialogs
+    before retrying after an uncertain result. Returns a marked chat_id on success.
+    """
+    return await tg.create_forum(title, dry_run)
+
+
+@mcp.tool()
+async def list_forum_topics(
+    chat_id: int,
+    offset_topic: int = 0,
+    offset_id: int = 0,
+    offset_date: datetime | None = None,
+) -> dict[str, Any]:
+    """List topic IDs and titles in a forum. Pass next as offsets until empty."""
+    return await tg.list_forum_topics(chat_id, offset_topic, offset_id, offset_date)
+
+
+@mcp.tool()
+async def create_forum_topic(
+    chat_id: int, title: str, dry_run: bool = True
+) -> dict[str, Any]:
+    """Preview or create a topic after explicit approval of chat and title.
+
+    Use the marked chat ID. Check list_forum_topics before retrying a write.
+    """
+    return await tg.create_forum_topic(chat_id, title, dry_run)
+
+
+@mcp.tool()
+async def invite_forum_bot(
+    chat_id: int, bot: str, dry_run: bool = True
+) -> dict[str, Any]:
+    """Preview a bot by username or ID. Invite without granting admin rights.
+
+    Apply only with the approved marked chat ID and numeric bot ID from preview.
+    """
+    return await tg.invite_forum_bot(chat_id, parse_entity(bot), dry_run)
+
+
+@mcp.tool()
+async def set_topic_notifications(
+    chat_id: int,
+    topic_id: int,
+    mode: Literal["default", "silent", "mute"],
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Preview or change the connected user's notifications for one forum topic.
+
+    Obtain approval for the exact chat, topic and mode. Default unmutes with
+    standard sound, silent unmutes without sound, mute disables notifications.
+    """
+    return await tg.set_topic_notifications(chat_id, topic_id, mode, dry_run)
 
 
 @mcp.tool()
