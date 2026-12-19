@@ -7,7 +7,7 @@ import re
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings
@@ -201,6 +201,211 @@ class Telegram:
             ],
             "deleted": bool(user.deleted),
             "bot": bool(user.bot),
+        }
+
+    @staticmethod
+    def _title(title: str) -> str:
+        title = title.strip()
+        if not 1 <= len(title) <= 128:
+            raise ValueError("Title must contain 1..128 characters")
+        return title
+
+    async def _forum(
+        self, chat_id: int
+    ) -> tuple[types.Channel, types.InputPeerChannel]:
+        chat = await self.client.get_entity(chat_id)
+        if not (
+            isinstance(chat, types.Channel)
+            and chat.megagroup
+            and chat.forum
+            and chat.access_hash is not None
+            and await self.client.get_peer_id(chat) == chat_id
+        ):
+            raise ValueError("Expected the marked ID of a forum supergroup")
+        return chat, types.InputPeerChannel(chat.id, chat.access_hash)
+
+    async def create_forum(self, title: str, dry_run: bool = True) -> dict[str, Any]:
+        """Create a private forum and return its marked ID."""
+        title = self._title(title)
+        if dry_run:
+            return {"title": title, "applied": False}
+        result = cast(
+            types.Updates | types.UpdatesCombined,
+            await self.client(
+                functions.channels.CreateChannelRequest(
+                    title=title, about="", megagroup=True, forum=True
+                )
+            ),
+        )
+        for chat in result.chats:
+            if isinstance(chat, types.Channel) and chat.megagroup and chat.forum:
+                return {
+                    "title": chat.title,
+                    "chat_id": await self.client.get_peer_id(chat),
+                    "applied": True,
+                }
+        raise RuntimeError("Creation uncertain; check search_dialogs before retrying")
+
+    async def list_forum_topics(
+        self,
+        chat_id: int,
+        offset_topic: int,
+        offset_id: int,
+        offset_date: datetime | None,
+    ) -> dict[str, Any]:
+        """Return topic IDs and the Telegram pagination cursor."""
+        _, peer = await self._forum(chat_id)
+        page = cast(
+            types.messages.ForumTopics,
+            await self.client(
+                functions.messages.GetForumTopicsRequest(
+                    peer=peer,
+                    offset_date=offset_date,
+                    offset_id=offset_id,
+                    offset_topic=offset_topic,
+                    limit=100,
+                )
+            ),
+        )
+        topics = [t for t in page.topics if isinstance(t, types.ForumTopic)]
+        cursor = None
+        if topics:
+            last = topics[-1]
+            date = last.date
+            if not page.order_by_create_date:
+                date = next(
+                    (
+                        m.date
+                        for m in page.messages
+                        if m.id == last.top_message
+                        and not isinstance(m, types.MessageEmpty)
+                    ),
+                    last.date,
+                )
+            cursor = {
+                "offset_topic": last.id,
+                "offset_id": last.top_message,
+                "offset_date": date,
+            }
+        return {
+            "chat_id": chat_id,
+            "topics": [{"topic_id": t.id, "title": t.title} for t in topics],
+            "next": cursor,
+        }
+
+    async def create_forum_topic(
+        self, chat_id: int, title: str, dry_run: bool = True
+    ) -> dict[str, Any]:
+        """Return the service message ID, not the latest reply ID."""
+        title = self._title(title)
+        chat, peer = await self._forum(chat_id)
+        preview = {"chat_id": chat_id, "chat": chat.title, "title": title}
+        if dry_run:
+            return {**preview, "applied": False}
+        result = cast(
+            types.Updates | types.UpdatesCombined,
+            await self.client(
+                functions.messages.CreateForumTopicRequest(peer=peer, title=title)
+            ),
+        )
+        for update in result.updates:
+            message = getattr(update, "message", None)
+            action = getattr(message, "action", None)
+            if (
+                message is not None
+                and isinstance(action, types.MessageActionTopicCreate)
+                and action.title == title
+                and message.peer_id == types.PeerChannel(chat.id)
+            ):
+                return {**preview, "topic_id": message.id, "applied": True}
+        raise RuntimeError("Creation uncertain; list topics before retrying")
+
+    async def invite_forum_bot(
+        self, chat_id: int, bot: str | int, dry_run: bool = True
+    ) -> dict[str, Any]:
+        """Resolve a bot or invite it as a regular member."""
+        if not dry_run and not isinstance(bot, int):
+            raise ValueError("Apply using the numeric bot ID from preview")
+        chat, peer = await self._forum(chat_id)
+        user = await self.client.get_entity(bot)
+        if not isinstance(user, types.User) or not user.bot or user.deleted:
+            raise ValueError("Expected an active Telegram bot")
+        if not dry_run:
+            if user.access_hash is None:
+                raise ValueError("Cannot invite an incomplete bot profile")
+            result = cast(
+                types.messages.InvitedUsers,
+                await self.client(
+                    functions.channels.InviteToChannelRequest(
+                        channel=types.InputChannel(peer.channel_id, peer.access_hash),
+                        users=[types.InputUser(user.id, user.access_hash)],
+                    )
+                ),
+            )
+            if result.missing_invitees:
+                raise RuntimeError("Telegram did not add the bot")
+        return {
+            "chat_id": chat_id,
+            "chat": chat.title,
+            "bot_id": user.id,
+            "username": user.username,
+            "applied": not dry_run,
+        }
+
+    async def set_topic_notifications(
+        self, chat_id: int, topic_id: int, mode: str, dry_run: bool = True
+    ) -> dict[str, Any]:
+        """Change only this account's notification settings for one topic."""
+        if mode not in ("default", "silent", "mute") or topic_id <= 0:
+            raise ValueError("Invalid mode or topic ID")
+        chat, peer = await self._forum(chat_id)
+        page = cast(
+            types.messages.ForumTopics,
+            await self.client(
+                functions.messages.GetForumTopicsByIDRequest(
+                    peer=peer, topics=[topic_id]
+                )
+            ),
+        )
+        topic = next(
+            (
+                t
+                for t in page.topics
+                if isinstance(t, types.ForumTopic) and t.id == topic_id
+            ),
+            None,
+        )
+        if topic is None:
+            raise ValueError("Topic not found in forum")
+        if not dry_run:
+            settings = types.InputPeerNotifySettings(
+                mute_until=datetime.fromtimestamp(
+                    2147483647 if mode == "mute" else 0, timezone.utc
+                ),
+                sound=types.NotificationSoundNone()
+                if mode == "silent"
+                else types.NotificationSoundDefault(),
+            )
+            ok = cast(
+                bool,
+                await self.client(
+                    functions.account.UpdateNotifySettingsRequest(
+                        peer=types.InputNotifyForumTopic(
+                            peer=peer, top_msg_id=topic_id
+                        ),
+                        settings=settings,
+                    )
+                ),
+            )
+            if not ok:
+                raise RuntimeError("Telegram rejected notification settings")
+        return {
+            "chat_id": chat_id,
+            "chat": chat.title,
+            "topic_id": topic_id,
+            "title": topic.title,
+            "mode": mode,
+            "applied": not dry_run,
         }
 
     async def set_member_tag(
